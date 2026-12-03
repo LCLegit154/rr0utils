@@ -6,6 +6,7 @@ A collection of lightweight utility binaries written in pure C for fun, low-leve
 
 - **mkfill**: A fast utility designed to generate files filled with specific byte patterns or data streams.
 - **fcorrupt**: A tool for introducing controlled corruption into files for resilience testing, fuzzing, and error-handling verification.
+- **igc**: I forgot, something random involving enter
 
 ## Building
 
