@@ -27,8 +27,10 @@ int main(int argc, char* argv[]) {
       }
       case 'b': {
         int t_bytes = atoi(optarg);
-        if(t_bytes < 0)
+        if(t_bytes < 0) {
           fprintf(stderr, "%s:error, cannot be negative\n", argv[0]);
+          return EXIT_FAILURE;
+        }
         bytes = (unsigned int)t_bytes;
         break;
       }
