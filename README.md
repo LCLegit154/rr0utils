@@ -14,7 +14,8 @@ A collection of lightweight utility binaries written in pure C for fun, low-leve
 
 Clone the repository and compile using any standard C compiler (such as `gcc` or `clang`):
 
-Compile C using `cc -march=native -O3 -static filename.c -o filename`
+Compile C using `cc -march=native -Ofast -flto -fprofile-generate -static filename.c -o filename`
+then run once then compile C again using `cc -march=native -Ofast -flto -fprofile-use -static filename.c -o filename`
 
 For rust just use `cargo --build release`
 
