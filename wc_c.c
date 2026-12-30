@@ -1,11 +1,14 @@
+#include <sys/uio.h>
 #include <unistd.h>
 #include <fcntl.h>
 #include <getopt.h>
 #include <errno.h>
 #include <stdio.h>
 #include <ctype.h>
+#include <stddef.h>
+#include <limits.h>
 
-#define MAX_BYTES 64
+#define MAX_BYTES 128
 
 typedef struct Config {
   unsigned char lines;
@@ -24,7 +27,7 @@ typedef struct ConfigOut {
 ssize_t p_error(const char* message) {
   size_t i = 0;
   while (message[i] != '\0') { i++; }
-  if(write(2, message, i) < 0) {
+  if(write(STDERR_FILENO, message, i) < 0) {
     return -1; //error
   }
   return (ssize_t)i;
@@ -75,11 +78,14 @@ Config from_match(int argc, char* argv[], const char* shortops, const struct opt
 
 } 
 
-ConfigOut read_file(const char* filename) {
+ConfigOut read_file(const char* filename, unsigned char* out) {
+  unsigned char failed = 0;
   char buffer[MAX_BYTES * 1024];
   int fd = open(filename, O_RDONLY);
   if(fd == -1) {
-      p_error("open");
+      p_error("open\n");
+      failed = 1;
+      *out = failed;
       return (ConfigOut){0};
     }
   ssize_t bytes = 0;
@@ -91,8 +97,10 @@ ConfigOut read_file(const char* filename) {
       if(errno == EINTR) {
         continue;
       }
-      p_error("read");
+      p_error("read\n");
       close(fd);
+      failed = 1;
+      *out = failed;
       return (ConfigOut){0};
     }
     int in_word = 0;
@@ -115,26 +123,125 @@ ConfigOut read_file(const char* filename) {
   return config;
 }
 
-void run(const char* filename, Config config) {
-  ConfigOut out = read_file(filename);
-  printf("filename: %s\n", filename);
-  fflush(stdout);
-  if (config.lines) {
-    printf("Lines: %u\n", out.lines);
-    fflush(stdout);
+typedef struct Metric {
+  unsigned char enabled;
+  const char* label;
+  unsigned int value;
+} Metric;
+
+static size_t fmt_u32(unsigned int val, char* dst, size_t cap) {
+  char tmp[16];
+  size_t n = 0;
+
+  if (val == 0) {
+    tmp[n++] = '0';
+  } else {
+    while (val > 0 && n < sizeof(tmp)) {
+      tmp[n++] = (char)('0' + (val % 10));
+      val /= 10;
+    }
   }
-  if (config.words) {
-    printf("Words: %u\n", out.words);
-    fflush(stdout);
+
+  size_t out = (n < cap) ? n : cap;
+  for (size_t i = 0; i < out; i++) {
+    dst[i] = tmp[n - 1 - i];
   }
-  if(config.bytes) {
-    printf("Bytes: %u\n", out.bytes);
-    fflush(stdout);
+  return out;
+}
+
+static int write_all_v(int fd, struct iovec* iov, int iovcnt) {
+  int idx = 0;
+  size_t iov_off = 0;
+
+  while (idx < iovcnt) {
+    struct iovec cur[16];
+    int batch = 0;
+
+    for (int i = idx; i < iovcnt && batch < (int)(sizeof(cur) / sizeof(cur[0])); i++) {
+      size_t rem = iov[i].iov_len - (i == idx ? iov_off : 0);
+      if (rem == 0) continue;
+      cur[batch].iov_base = (char*)iov[i].iov_base + (i == idx ? iov_off : 0);
+      cur[batch].iov_len = rem;
+      batch++;
+    }
+    if (batch == 0) break;
+
+    ssize_t n = writev(fd, cur, batch);
+    if (n < 0) {
+      if (errno == EINTR) continue;
+      return -1;
+    }
+
+    size_t rem_written = (size_t)n;
+    while (idx < iovcnt && rem_written > 0) {
+      size_t avail = iov[idx].iov_len - iov_off;
+      if (rem_written < avail) {
+        iov_off += rem_written;
+        rem_written = 0;
+      } else {
+        rem_written -= avail;
+        iov_off = 0;
+        idx++;
+      }
+    }
   }
-  if(config.chars) {
-    printf("Chars: %u\n", out.chars);
-    fflush(stdout);
+  return 0;
+}
+
+int run(const char* filename, Config config) {
+  unsigned char failed = 0;
+  ConfigOut out = read_file(filename, &failed);
+  if (failed) {
+    p_error("read_file\n");
+    return 1;
   }
+
+  Metric metrics[4] = {
+    { config.lines, "l: ", out.lines },
+    { config.words, "w: ", out.words },
+    { config.bytes, "c: ", out.bytes },
+    { config.chars, "m: ", out.chars },
+  };
+
+  char num_buf[4][16];
+  size_t num_len[4] = {0};
+
+  /* 1 (name) + 1 (": ") + up to 4 * 3 (sep, label, num) + 1 ("\n") = 15 */
+  struct iovec iov[15];
+  int nvec = 0;
+
+  const char* name = filename ? filename : "";
+  size_t name_len = 0;
+  while (name[name_len] != '\0') name_len++;
+
+  iov[nvec++] = (struct iovec){ .iov_base = (void*)name, .iov_len = name_len };
+  iov[nvec++] = (struct iovec){ .iov_base = (void*)": ", .iov_len = 2 };
+
+  int first = 1;
+  for (size_t i = 0; i < 4; i++) {
+    if (!metrics[i].enabled) continue;
+
+    if (!first) {
+      iov[nvec++] = (struct iovec){ .iov_base = (void*)", ", .iov_len = 2 };
+    }
+    first = 0;
+
+    size_t lbl_len = 0;
+    while (metrics[i].label[lbl_len] != '\0') lbl_len++;
+
+    num_len[i] = fmt_u32(metrics[i].value, num_buf[i], sizeof(num_buf[i]));
+
+    iov[nvec++] = (struct iovec){ .iov_base = (void*)metrics[i].label, .iov_len = lbl_len };
+    iov[nvec++] = (struct iovec){ .iov_base = num_buf[i], .iov_len = num_len[i] };
+  }
+
+  iov[nvec++] = (struct iovec){ .iov_base = (void*)"\n", .iov_len = 1 };
+
+  if (write_all_v(STDOUT_FILENO, iov, nvec) < 0) {
+    p_error("writev\n");
+    return 1;
+  }
+  return 0;
 }
 
 int main(int argc, char* argv[]) {
