@@ -7,29 +7,16 @@ A collection of lightweight utility binaries written in pure C for fun, low-leve
 - **mkfill**: A fast utility designed to generate files filled with specific byte patterns or data streams.
 - **fcorrupt**: A tool for introducing controlled corruption into files for resilience testing, fuzzing, and error-handling verification.
 - **igc**: I forgot, something random involving enter
+- **wc_c**: just like wc from gnu coreutils
+- **wc_rust**: just like wc from gnu coreutils; written in rust
 
 ## Building
 
 Clone the repository and compile using any standard C compiler (such as `gcc` or `clang`):
 
-\`\`\`bash
-git clone https://github.com/LCLegit154/rr0utils.git
-cd rr0utils
-gcc -O3 mkfill.c -o mkfill
-gcc -O3 fcorrupt.c -o fcorrupt
-\`\`\`
+Compile C using `cc -march=native -O3 -static filename.c -o filename`
 
-## Usage
-
-### mkfill
-\`\`\`bash
-./mkfill [options] <output_file>
-\`\`\`
-
-### fcorrupt
-\`\`\`bash
-./fcorrupt <target_file> [corruption_offset]
-\`\`\`
+For rust just use `cargo --build release`
 
 ## License
 This project is open-source and available under the GNU General Public License v3.0 License.
